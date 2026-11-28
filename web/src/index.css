@@ -735,6 +735,14 @@ button.danger:hover {
   color: var(--muted);
 }
 
+/* "OF-102": the id a commit message uses to tick this task */
+.task-id {
+  font-family: var(--mono);
+  font-size: 0.85em;
+  color: var(--accent);
+  margin-right: 0.15rem;
+}
+
 /* Users page */
 .role-admin {
   color: #d2a8ff;

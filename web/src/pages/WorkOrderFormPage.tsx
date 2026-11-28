@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { errorText } from '../api'
+import { ApiError, errorText } from '../api'
 import { useAuth } from '../auth/useAuth'
 import { Field } from '../components/Field'
 import { SelectField } from '../components/SelectField'
@@ -78,10 +78,16 @@ export function WorkOrderFormPage() {
       </>
     )
   }
-  return <WorkOrderForm initial={valuesFromOrder(data.workOrder)} editingId={id} />
+  return <WorkOrderForm initial={valuesFromOrder(data.workOrder)} editingId={id} loadedVersion={data.workOrder.updatedAt} />
 }
 
-function WorkOrderForm({ initial, editingId }: { initial: FormValues; editingId?: string }) {
+interface WorkOrderFormProps {
+  initial: FormValues
+  editingId?: string
+  loadedVersion?: string // updatedAt of the work order the form was filled from
+}
+
+function WorkOrderForm({ initial, editingId, loadedVersion }: WorkOrderFormProps) {
   const { authedRequest } = useAuth()
   const navigate = useNavigate()
   const [values, setValues] = useState<FormValues>(initial)
@@ -109,9 +115,11 @@ function WorkOrderForm({ initial, editingId }: { initial: FormValues; editingId?
     const githubRepo = values.githubRepo.trim() === '' ? null : values.githubRepo.trim()
     try {
       if (editingId) {
+        // If the work order was saved by someone else (or a GitHub commit) while this form
+        // was open, the API refuses rather than overwrite their change.
         await authedRequest(`/api/workorders/${editingId}`, {
           method: 'PATCH',
-          body: { ...values, checklist, githubRepo },
+          body: { ...values, checklist, githubRepo, expectedUpdatedAt: loadedVersion },
         })
         navigate(`/workorders/${editingId}`)
       } else {
@@ -122,7 +130,11 @@ function WorkOrderForm({ initial, editingId }: { initial: FormValues; editingId?
         navigate(`/workorders/${created.workOrder._id}`)
       }
     } catch (err) {
-      setError(errorText(err))
+      setError(
+        err instanceof ApiError && err.code === 'STALE_WORK_ORDER'
+          ? 'This work order was changed since you opened this form, so your edits were not saved. Go back to the work order to see the latest version, then edit it again.'
+          : errorText(err),
+      )
       setBusy(false)
     }
   }

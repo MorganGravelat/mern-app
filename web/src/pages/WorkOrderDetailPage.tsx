@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { errorText } from '../api'
+import { ApiError, errorText } from '../api'
 import { useAuth } from '../auth/useAuth'
 import { AssignForm } from '../components/AssignForm'
 import { PriorityBadge } from '../components/PriorityBadge'
@@ -13,9 +13,11 @@ type Confirming = 'cancel' | 'delete' | null
 // Loads the work order, then hands it to WorkOrderDetail.
 export function WorkOrderDetailPage() {
   const { id } = useParams()
-  const { data, error, loading, setData } = useApiData<{ workOrder: WorkOrder }>(`/api/workorders/${id}`)
+  const { data, error, loading, setData, reload } = useApiData<{ workOrder: WorkOrder }>(`/api/workorders/${id}`)
 
-  if (data) return <WorkOrderDetail order={data.workOrder} onChange={(order) => setData({ workOrder: order })} />
+  if (data) {
+    return <WorkOrderDetail order={data.workOrder} onChange={(order) => setData({ workOrder: order })} onStale={reload} />
+  }
   if (error) {
     return (
       <>
@@ -29,7 +31,13 @@ export function WorkOrderDetailPage() {
   return loading ? <p role="status">Loading work order…</p> : null
 }
 
-function WorkOrderDetail({ order, onChange }: { order: WorkOrder; onChange: (order: WorkOrder) => void }) {
+interface WorkOrderDetailProps {
+  order: WorkOrder
+  onChange: (order: WorkOrder) => void
+  onStale: () => void // load the latest copy from the API
+}
+
+function WorkOrderDetail({ order, onChange, onStale }: WorkOrderDetailProps) {
   const { user, authedRequest } = useAuth()
   const navigate = useNavigate()
   const [busy, setBusy] = useState(false)
@@ -44,18 +52,21 @@ function WorkOrderDetail({ order, onChange }: { order: WorkOrder; onChange: (ord
   const assignedToMe = user !== null && order.assignedTo?._id === user._id
 
   // Sends a PATCH and shows the updated work order the API sends back.
+  // expectedUpdatedAt says which copy is on screen: if someone (or a GitHub commit) saved
+  // since, the API refuses instead of undoing their change, and the page reloads.
   async function update(changes: object) {
     setBusy(true)
     setActionError('')
     try {
       const reply = await authedRequest<{ workOrder: WorkOrder }>(`/api/workorders/${order._id}`, {
         method: 'PATCH',
-        body: changes,
+        body: { ...changes, expectedUpdatedAt: order.updatedAt },
       })
       onChange(reply.workOrder)
       setConfirming(null)
     } catch (err) {
       setActionError(errorText(err))
+      if (err instanceof ApiError && err.code === 'STALE_WORK_ORDER') onStale()
     } finally {
       setBusy(false)
     }
@@ -254,6 +265,22 @@ function WorkOrderDetail({ order, onChange }: { order: WorkOrder; onChange: (ord
               <>
                 <dt>Completed</dt>
                 <dd>{new Date(order.completedAt).toLocaleString()}</dd>
+              </>
+            )}
+            {order.autoCompletedBy && (
+              <>
+                <dt>Completed by</dt>
+                <dd>
+                  GitHub commit{' '}
+                  <a
+                    href={`https://github.com/${order.autoCompletedBy.repoFullName}/commit/${order.autoCompletedBy.commitSha}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    <code>{order.autoCompletedBy.commitSha.slice(0, 7)}</code>
+                  </a>
+                  {order.autoCompletedBy.commitAuthor && ` by ${order.autoCompletedBy.commitAuthor}`}
+                </dd>
               </>
             )}
           </dl>
