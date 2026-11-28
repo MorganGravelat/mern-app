@@ -236,7 +236,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: 'Illegal status change, unfinished checklist, or closed work order (codes INVALID_TRANSITION, CHECKLIST_INCOMPLETE and WORK_ORDER_CLOSED)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: 'Illegal status change, unfinished checklist, closed work order, or saved by someone else since `expectedUpdatedAt` (codes INVALID_TRANSITION, CHECKLIST_INCOMPLETE, WORK_ORDER_CLOSED and STALE_WORK_ORDER)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     delete:
       tags: [Work orders]
       summary: Delete a work order (admin or dispatcher)
@@ -325,10 +325,12 @@ paths:
       description: |
         Receives push events from GitHub. Authenticated by the
         `X-Hub-Signature-256` header (HMAC-SHA256 of the request body
-        using `GITHUB_WEBHOOK_SECRET`). For every commit, parses
-        `Complete OF-XXX` markers out of the commit message, marks
-        matching checklist items done, and auto-completes a work
-        order when every item is ticked.
+        using `GITHUB_WEBHOOK_SECRET`). Only pushes to the repository's
+        default branch count. For every commit, reads `Complete OF-XXX`
+        markers from lines that start with `Complete`, marks matching
+        checklist items done on open work orders linked to the repo
+        (compared in lowercase), and completes an in-progress work order
+        when every item is ticked. Accepts bodies up to 25 MB.
       security: []
       parameters:
         - in: header
@@ -346,6 +348,8 @@ paths:
           description: Bad or missing signature
         '400':
           description: Malformed payload
+        '415':
+          description: Content type is not application/json (code UNSUPPORTED_CONTENT_TYPE)
 components:
   securitySchemes:
     bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
@@ -480,8 +484,12 @@ components:
       type: object
       minProperties: 1
       additionalProperties: false
-      description: Send only the fields to change. Technicians may send only `status` and `checklist`.
+      description: Send only the fields to change. Technicians may send only `status` and `checklist` (plus `expectedUpdatedAt`).
       properties:
+        expectedUpdatedAt:
+          type: string
+          format: date-time
+          description: Optional, anyone. The `updatedAt` of the copy the app is showing. If the work order was saved since (by a person or a GitHub commit), the change is refused with 409 STALE_WORK_ORDER instead of overwriting it.
         title: { type: string, maxLength: 120 }
         description: { type: string, maxLength: 2000 }
         customerName: { type: string, maxLength: 100 }
