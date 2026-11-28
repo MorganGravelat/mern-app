@@ -7,6 +7,7 @@ const { parse } = require('../middleware/validate');
 const { createWorkOrder } = require('../utils/orderNumber');
 const rules = require('../utils/workOrderRules');
 const { assignMissingTaskIds } = require('../utils/taskId');
+const { saveUnlessChanged } = require('../utils/saveUnlessChanged');
 
 const router = express.Router();
 router.use(requireAuth); // every work order route needs a logged-in user
@@ -30,6 +31,8 @@ const githubRepoInput = z
   .string()
   .trim()
   .regex(/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/, 'GitHub repo must look like owner/repo')
+  // GitHub repo names ignore case, so store them in lowercase; the webhook compares in lowercase.
+  .transform((repo) => repo.toLowerCase())
   .nullable();
 
 const idParams = z.object({ id: objectId }).strict();
@@ -77,6 +80,15 @@ const staffPatchBody = z.object({
 }).partial().strict()
   .refine((body) => Object.keys(body).length > 0, 'Send at least one field to change')
   .refine((body) => !(body.assignedTo && body.status), 'Assign a technician and change the status in separate requests');
+
+// Sent with a change by the web and mobile apps: when the copy they show was last saved.
+const versionBody = z.object({
+  expectedUpdatedAt: z.iso.datetime({ offset: true }).transform((s) => new Date(s)).optional()
+});
+
+function staleError() {
+  return new ApiError(409, 'STALE_WORK_ORDER', 'This work order was changed since you opened it. It has been reloaded; check it and try again.');
+}
 
 const technicianPatchBody = z.object({
   status: z.enum(rules.STATUSES),
@@ -221,25 +233,36 @@ router.patch('/:id', async (req, res) => {
   const { id } = parse(idParams, req.params);
   const order = await findVisibleOrder(id, req.user);
 
+  // expectedUpdatedAt (optional, anyone): the updatedAt of the copy the app is showing.
+  // It is not a field to change, so it is taken out before the checks below.
+  const { expectedUpdatedAt: sentVersion, ...body } = req.body ?? {};
+  const { expectedUpdatedAt } = parse(versionBody, { expectedUpdatedAt: sentVersion });
+
   let changes;
   if (isStaff(req.user)) {
-    changes = parse(staffPatchBody, req.body);
+    changes = parse(staffPatchBody, body);
   } else {
-    const notAllowed = Object.keys(req.body ?? {}).filter((key) => key !== 'status' && key !== 'checklist');
+    const notAllowed = Object.keys(body).filter((key) => key !== 'status' && key !== 'checklist');
     if (notAllowed.length) {
       throw new ApiError(403, 'FORBIDDEN', `Technicians cannot change: ${notAllowed.join(', ')}`);
     }
-    changes = parse(technicianPatchBody, req.body);
+    changes = parse(technicianPatchBody, body);
   }
 
   if (rules.isFinal(order.status)) {
     throw new ApiError(409, 'WORK_ORDER_CLOSED', `A ${order.status} work order can no longer be changed`);
   }
+  // The app's copy is out of date (someone, or a GitHub commit, saved since it loaded).
+  // Saving it would undo their change, so ask the app to reload instead.
+  if (expectedUpdatedAt && expectedUpdatedAt.getTime() !== order.updatedAt.getTime()) {
+    throw staleError();
+  }
 
   if (isStaff(req.user)) await applyStaffChanges(order, changes);
   else applyTechnicianChanges(order, changes);
 
-  await order.save();
+  // Also refuses if a save landed between loading the order above and now.
+  if (!(await saveUnlessChanged(order))) throw staleError();
   res.json({ workOrder: await order.populate(PEOPLE) });
 });
 

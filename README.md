@@ -100,7 +100,8 @@ done, the work order auto-completes.
    ```
    GITHUB_WEBHOOK_SECRET=<the value from step 1>
    ```
-   Restart the API: `docker compose restart api`.
+   Apply it with `docker compose up -d` (on the server: `docker compose -f docker-compose.prod.yml up -d`).
+   `docker compose restart` does **not** re-read `.env`.
 3. **Register the webhook in GitHub** (needs repo admin access):
    - GitHub repo → **Settings** → **Webhooks** → **Add webhook**
    - **Payload URL:** `https://<your-public-api-host>/api/github/webhook`
@@ -123,6 +124,27 @@ Complete OF-102
 
 Case-insensitive. More than one per commit is fine, but each id needs its own
 `Complete` (`Complete OF-102, complete OF-103`).
+
+Rules worth knowing:
+
+- **The line must start with `Complete`** (a `-` or `*` list item is fine, as in
+  squash-merge messages). So `Revert "Complete OF-102"` and
+  `Do not complete OF-102 yet` tick nothing.
+- **Only pushes to the default branch count** (usually `main`), so work on a
+  side branch ticks tasks once it is merged, not before.
+- **Completed and cancelled work orders are never changed.**
+- **A commit only completes a work order that is in progress.** On a pending or
+  assigned one it ticks the task, and the technician completes the job after
+  starting it.
+- The repo name is matched in any case and stored in lowercase.
+
+### Existing databases
+
+The setup script (`backend/mongo-init.js`) only runs on an empty database, so a
+database created before this feature still has the old rules and **refuses new
+work orders**. Locally, reset it (this erases local data):
+`docker compose down -v` then `docker compose up -d --build`. A MongoDB Atlas
+database has no such rules and needs nothing.
 
 ### Local testing without a public URL
 

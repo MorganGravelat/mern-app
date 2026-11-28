@@ -44,8 +44,8 @@ function serverFor(initial: WorkOrder) {
   return {
     get: () => jsonResponse(200, { workOrder: order }),
     patch: (init: RequestInit) => {
-      const changes = requestBody(init) as Partial<WorkOrder> & { assignedTo?: string }
-      const { assignedTo, ...rest } = changes
+      const changes = requestBody(init) as Partial<WorkOrder> & { assignedTo?: string; expectedUpdatedAt?: string }
+      const { assignedTo, expectedUpdatedAt: _version, ...rest } = changes
       order = { ...order, ...rest }
       if (assignedTo) order = { ...order, status: 'assigned', assignedTo: { _id: assignedTo, firstName: 'Morgan', lastName: 'Johnson' } }
       if (changes.status === 'completed') order = { ...order, completedAt: '2026-11-02T15:00:00.000Z' }
@@ -161,11 +161,13 @@ describe('work order detail for a technician', () => {
     expect(screen.getByRole('checkbox', { name: 'Restart printer' })).toBeDisabled() // final jobs are read-only
 
     const bodies = callsTo(fetchMock, 'PATCH', `/api/workorders/${ORDER_ID}`).map(([, init]) => requestBody(init as RequestInit))
+    // Each save says which copy was on screen, so the API can refuse an out-of-date one.
+    const version = { expectedUpdatedAt: '2026-11-01T12:00:00.000Z' }
     expect(bodies).toEqual([
-      { status: 'in_progress' },
-      { checklist: [{ task: 'Restart printer', done: true }, { task: 'Print test page', done: false }] },
-      { checklist: [{ task: 'Restart printer', done: true }, { task: 'Print test page', done: true }] },
-      { status: 'completed' },
+      { status: 'in_progress', ...version },
+      { checklist: [{ task: 'Restart printer', done: true }, { task: 'Print test page', done: false }], ...version },
+      { checklist: [{ task: 'Restart printer', done: true }, { task: 'Print test page', done: true }], ...version },
+      { status: 'completed', ...version },
     ])
   })
 
@@ -205,6 +207,62 @@ describe('work order detail for a technician', () => {
     expect(within(details).getByText('Lakeside Dental')).toBeInTheDocument()
     expect(within(details).getByText('Hardware')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Back to work orders' })).toHaveAttribute('href', '/')
+  })
+
+  it('shows the task ids and which GitHub commit completed the work order', async () => {
+    const order = fakeWorkOrder({
+      status: 'completed',
+      completedAt: '2026-11-28T19:46:30.618Z',
+      githubRepo: 'owner/repo',
+      checklist: [{ task: 'Fix login', done: true, taskId: 'OF-101' }],
+      autoCompletedBy: {
+        source: 'github-webhook',
+        commitSha: '4315a16ec29227baa0ffe0400764482b4b98e300',
+        commitAuthor: 'dev',
+        commitMessage: 'Complete OF-101',
+        repoFullName: 'owner/repo',
+        at: '2026-11-28T19:46:30.618Z',
+      },
+    })
+    await openAs('technician', `/workorders/${ORDER_ID}`, { [`GET /api/workorders/${ORDER_ID}`]: () => jsonResponse(200, { workOrder: order }) })
+
+    expect(await screen.findByText('OF-101')).toHaveClass('task-id')
+    expect(screen.getByText('Completed by')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '4315a16' })).toHaveAttribute(
+      'href',
+      'https://github.com/owner/repo/commit/4315a16ec29227baa0ffe0400764482b4b98e300',
+    )
+    expect(screen.getByText(/by dev/)).toBeInTheDocument()
+  })
+
+  it('reloads instead of overwriting when the work order changed since the page opened', async () => {
+    let order = fakeWorkOrder({
+      status: 'in_progress',
+      assignedTo: { _id: TECH_ID, firstName: 'Morgan', lastName: 'Johnson' },
+      checklist: [
+        { task: 'Restart printer', done: false, taskId: 'OF-101' },
+        { task: 'Print test page', done: false, taskId: 'OF-102' },
+      ],
+    })
+    const { user, fetchMock } = await openAs('technician', `/workorders/${ORDER_ID}`, {
+      [`GET /api/workorders/${ORDER_ID}`]: () => jsonResponse(200, { workOrder: order }),
+      [`PATCH /api/workorders/${ORDER_ID}`]: () =>
+        apiError(409, 'STALE_WORK_ORDER', 'This work order was changed since you opened it. It has been reloaded; check it and try again.'),
+    })
+    await screen.findByRole('checkbox', { name: 'OF-101 Restart printer' })
+    // Meanwhile a GitHub commit ticks OF-101 on the server.
+    order = {
+      ...order,
+      updatedAt: '2026-11-28T19:46:30.618Z',
+      checklist: [{ ...order.checklist[0], done: true }, order.checklist[1]],
+    }
+
+    await user.click(screen.getByRole('checkbox', { name: 'OF-102 Print test page' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('changed since you opened it')
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'OF-101 Restart printer' })).toBeChecked())
+    expect(screen.getByRole('checkbox', { name: 'OF-102 Print test page' })).not.toBeChecked()
+    expect(callsTo(fetchMock, 'GET', `/api/workorders/${ORDER_ID}`)).toHaveLength(2) // loaded, then reloaded
   })
 
   it('says the work order was not found when it belongs to someone else', async () => {
@@ -250,7 +308,10 @@ describe('work order detail for staff', () => {
 
     expect(await screen.findByText('Assigned', { selector: '.badge' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Reassign' })).toBeInTheDocument()
-    expect(requestBody(callsTo(fetchMock, 'PATCH', `/api/workorders/${ORDER_ID}`)[0][1] as RequestInit)).toEqual({ assignedTo: TECH_ID })
+    expect(requestBody(callsTo(fetchMock, 'PATCH', `/api/workorders/${ORDER_ID}`)[0][1] as RequestInit)).toEqual({
+      assignedTo: TECH_ID,
+      expectedUpdatedAt: '2026-11-01T12:00:00.000Z',
+    })
   })
 
   it('recommends the technician with the fewest active jobs, in the order the API returns', async () => {
@@ -339,7 +400,10 @@ describe('work order detail for staff', () => {
     await user.click(screen.getByRole('button', { name: 'Yes, cancel it' }))
 
     expect(await screen.findByText('Cancelled', { selector: '.badge' })).toBeInTheDocument()
-    expect(requestBody(callsTo(fetchMock, 'PATCH', `/api/workorders/${ORDER_ID}`)[0][1] as RequestInit)).toEqual({ status: 'cancelled' })
+    expect(requestBody(callsTo(fetchMock, 'PATCH', `/api/workorders/${ORDER_ID}`)[0][1] as RequestInit)).toEqual({
+      status: 'cancelled',
+      expectedUpdatedAt: '2026-11-01T12:00:00.000Z',
+    })
     expect(screen.queryByRole('link', { name: 'Edit' })).not.toBeInTheDocument() // final jobs cannot be edited
   })
 })

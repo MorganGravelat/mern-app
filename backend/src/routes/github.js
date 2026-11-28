@@ -7,9 +7,28 @@ const config = require('../config');
 
 const router = express.Router();
 
-// Regex: case-insensitive "Complete OF-NNN" at start of string, after whitespace,
-// or after a line break. Captures the task id (OF-NNN).
-const MARKER_REGEX = /(?:^|\s)complete\s+(OF-\d+)\b/gi;
+// GitHub push payloads can be several megabytes (GitHub caps them at 25 MB), far above
+// the 100 KB limit the rest of the API uses. This route gets its own JSON parser, which
+// also keeps the exact bytes GitHub signed so the signature can be checked.
+// app.js mounts this router before the global JSON parser, so only this one runs here.
+const webhookJson = express.json({
+  limit: '25mb',
+  verify: (req, _res, buf) => {
+    req.rawBody = buf;
+  }
+});
+
+// A line that starts with "Complete OF-NNN" (case-insensitive, optionally as a "-" or "*"
+// list item, as in squash-merge messages) marks tasks done. Only such lines count, so
+// 'Revert "Complete OF-102"' and "Do not complete OF-102 yet" do not.
+const MARKER_LINE = /^\s*(?:[-*]\s+)?complete\s+OF-\d+\b/i;
+// On a marker line, every "complete OF-NNN" counts: "Complete OF-101, complete OF-102".
+const MARKER = /\bcomplete\s+(OF-\d+)\b/gi;
+
+// Only work orders that are still open can be changed by a commit.
+const OPEN_STATUSES = rules.STATUSES.filter((status) => !rules.isFinal(status));
+// ...and only those that could be completed by hand (in progress) are completed by one.
+const COMPLETABLE_STATUSES = rules.STATUSES.filter((status) => rules.canChangeStatus(status, 'completed'));
 
 /**
  * Verifies GitHub's X-Hub-Signature-256 header against req.rawBody using
@@ -39,11 +58,11 @@ function verifySignature(req) {
 function extractTaskIds(message) {
   if (!message) return [];
   const ids = new Set();
-  let match;
-  // Reset lastIndex because MARKER_REGEX has /g.
-  MARKER_REGEX.lastIndex = 0;
-  while ((match = MARKER_REGEX.exec(message)) !== null) {
-    ids.add(match[1].toUpperCase());
+  for (const line of message.split(/\r?\n/)) {
+    if (!MARKER_LINE.test(line)) continue;
+    for (const match of line.matchAll(MARKER)) {
+      ids.add(match[1].toUpperCase());
+    }
   }
   return [...ids];
 }
@@ -66,26 +85,37 @@ async function processCommit(commit, repoFullName) {
     at: new Date()
   };
 
+  // Both steps below are single database updates, not "load, change, save", so commits
+  // arriving at the same moment can't overwrite each other's ticks. A person saving from
+  // a page opened before the tick is refused instead (see expectedUpdatedAt in workorders.js).
   let marked = 0;
   for (const taskId of taskIds) {
-    // Find every WO linked to this repo that has this task id not yet done.
-    const orders = await WorkOrder.find({
-      githubRepo: repoFullName,
-      checklist: { $elemMatch: { taskId, done: false } }
-    });
-    for (const order of orders) {
-      let changed = false;
-      for (const item of order.checklist) {
-        if (item.taskId === taskId && !item.done) {
-          item.done = true;
-          changed = true;
-          marked++;
-        }
-      }
-      if (changed) {
-        rules.autoCompleteIfDone(order, autoInfo);
-        await order.save();
-      }
+    // 1. Tick the task on every open work order linked to this repo that has it.
+    //    Completed and cancelled work orders are final, so commits leave them alone.
+    const ticked = await WorkOrder.updateMany(
+      {
+        githubRepo: repoFullName,
+        status: { $in: OPEN_STATUSES },
+        checklist: { $elemMatch: { taskId, done: false } }
+      },
+      { $set: { 'checklist.$[item].done': true } },
+      { arrayFilters: [{ 'item.taskId': taskId }] }
+    );
+    marked += ticked.modifiedCount;
+
+    // 2. Complete those whose checklist is now all done, if they are in progress (the same
+    //    rule people follow; a pending or assigned job waits for a technician to start it).
+    //    Whichever commit finds the checklist finished first completes it, exactly once.
+    if (ticked.modifiedCount > 0) {
+      await WorkOrder.updateMany(
+        {
+          githubRepo: repoFullName,
+          status: { $in: COMPLETABLE_STATUSES },
+          'checklist.taskId': taskId,
+          checklist: { $not: { $elemMatch: { done: false } } }
+        },
+        { $set: { status: 'completed', completedAt: new Date(), autoCompletedBy: autoInfo } }
+      );
     }
   }
   return marked;
@@ -93,8 +123,13 @@ async function processCommit(commit, repoFullName) {
 
 // POST /api/github/webhook
 // GitHub calls this on every push. Auth is by HMAC signature, not JWT.
-router.post('/webhook', async (req, res, next) => {
+router.post('/webhook', webhookJson, async (req, res, next) => {
   try {
+    // GitHub's default content type is a form, which we can't verify; say what to change
+    // instead of a confusing "bad signature".
+    if (!req.is('application/json')) {
+      throw new ApiError(415, 'UNSUPPORTED_CONTENT_TYPE', 'Set the GitHub webhook content type to application/json');
+    }
     if (!verifySignature(req)) {
       throw new ApiError(401, 'BAD_SIGNATURE', 'GitHub signature did not match');
     }
@@ -110,9 +145,17 @@ router.post('/webhook', async (req, res, next) => {
     }
 
     const payload = req.body;
-    const repoFullName = payload.repository && payload.repository.full_name;
-    if (!repoFullName) {
+    const repository = payload.repository || {};
+    if (!repository.full_name) {
       throw new ApiError(400, 'NO_REPO', 'Push payload is missing repository.full_name');
+    }
+    // Repo names are stored in lowercase (GitHub treats them case-insensitively).
+    const repoFullName = repository.full_name.toLowerCase();
+
+    // Only pushes to the default branch (usually main) count, so work on a side branch
+    // doesn't tick tasks before it is merged.
+    if (!repository.default_branch || payload.ref !== `refs/heads/${repository.default_branch}`) {
+      return res.json({ ok: true, ignored: 'not the default branch', ref: payload.ref || null });
     }
 
     const commits = Array.isArray(payload.commits) ? payload.commits : [];

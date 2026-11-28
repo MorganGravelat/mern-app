@@ -67,6 +67,7 @@ const workOrderSchema = new mongoose.Schema(
       type: String,
       default: null,
       trim: true,
+      lowercase: true, // matched case-insensitively against GitHub's repository.full_name
       match: /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/
     },
 

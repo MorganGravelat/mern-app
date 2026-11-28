@@ -26,16 +26,11 @@ app.use('/api/docs', helmet({ contentSecurityPolicy: false }), swaggerUi.serve, 
 
 app.use(helmet());
 app.use(cors({ origin: config.corsOrigins.length ? config.corsOrigins : false }));
-// JSON body parser. For the GitHub webhook, also capture the raw body so we
-// can verify the signature. Everything else still gets the parsed body only.
-app.use(express.json({
-  limit: '100kb',
-  verify: (req, _res, buf) => {
-    if (req.originalUrl === '/api/github/webhook') {
-      req.rawBody = buf;
-    }
-  }
-}));
+// The GitHub webhook goes before the JSON parser below: it reads its own (much larger)
+// body and keeps the raw bytes to check GitHub's signature (see routes/github.js).
+app.use('/api/github', githubRoutes);
+
+app.use(express.json({ limit: '100kb' }));
 
 app.get('/api/health', (req, res) => {
   const db = mongoose.connection.readyState === 1 ? 'up' : 'down';
@@ -45,7 +40,6 @@ app.get('/api/health', (req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/workorders', workOrderRoutes);
-app.use('/api/github', githubRoutes);
 
 app.use(notFound);
 app.use(errorHandler);
