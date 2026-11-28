@@ -33,6 +33,7 @@ FakeApi fakeServer({required String role, required Map<String, dynamic> order}) 
       case 'PATCH /api/workorders/$orderId':
         final changes = jsonDecode(request.body) as Map<String, dynamic>;
         final assignedTo = changes.remove('assignedTo');
+        changes.remove('expectedUpdatedAt'); // the version check is not a field of the work order
         current = {...current, ...changes};
         if (assignedTo != null) {
           // Assigning makes a pending work order "assigned", like the real API.
@@ -147,23 +148,74 @@ void main() {
 
     expect(find.text('Completed'), findsWidgets);
     expect(find.text('Mark complete'), findsNothing);
+    // Each change says which copy was on screen, so the API can refuse an out-of-date one.
+    const version = {'expectedUpdatedAt': '2026-11-01T12:00:00.000Z'};
     final bodies = api.requests.where((r) => r.method == 'PATCH').map((r) => jsonDecode(r.body)).toList();
     expect(bodies, [
-      {'status': 'in_progress'},
+      {'status': 'in_progress', ...version},
       {
         'checklist': [
           {'task': 'Restart printer', 'done': true},
           {'task': 'Print test page', 'done': false},
         ],
+        ...version,
       },
       {
         'checklist': [
           {'task': 'Restart printer', 'done': true},
           {'task': 'Print test page', 'done': true},
         ],
+        ...version,
       },
-      {'status': 'completed'},
+      {'status': 'completed', ...version},
     ]);
+  });
+
+  testWidgets('reloads instead of overwriting when the work order changed since it was opened', (tester) async {
+    useTallScreen(tester);
+    final me = {'_id': userJson['_id'], 'firstName': 'Jamie', 'lastName': 'Rivera'};
+    var current = workOrderJson(
+      status: 'in_progress',
+      assignedTo: me,
+      checklist: [
+        {'task': 'Restart printer', 'done': false, 'taskId': 'OF-101'},
+        {'task': 'Print test page', 'done': false, 'taskId': 'OF-102'},
+      ],
+    );
+    final api = FakeApi((request) {
+      switch ('${request.method} ${request.url.path}') {
+        case 'POST /api/auth/login':
+          return jsonResponse(200, sessionFor('technician'));
+        case 'GET /api/workorders':
+          return jsonResponse(200, {'workOrders': [current]});
+        case 'GET /api/workorders/$orderId':
+          return jsonResponse(200, {'workOrder': current});
+        case 'PATCH /api/workorders/$orderId':
+          return apiError(409, 'STALE_WORK_ORDER', 'This work order was changed since you opened it. It has been reloaded; check it and try again.');
+        default:
+          return apiError(404, 'NOT_FOUND', 'No mock');
+      }
+    });
+    await signIn(tester, api);
+    await tester.tap(find.text('Printer offline'));
+    await tester.pumpAndSettle();
+
+    // Meanwhile a GitHub commit ticks OF-101 on the server.
+    current = {
+      ...current,
+      'updatedAt': '2026-11-28T19:46:30.618Z',
+      'checklist': [
+        {'task': 'Restart printer', 'done': true, 'taskId': 'OF-101'},
+        {'task': 'Print test page', 'done': false, 'taskId': 'OF-102'},
+      ],
+    };
+    await tester.tap(find.text('OF-102  Print test page'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('changed since you opened it'), findsOneWidget);
+    expect(find.text('1 of 2 complete'), findsOneWidget); // the reloaded copy, with the commit's tick
+    final patch = jsonDecode(api.requests.singleWhere((r) => r.method == 'PATCH').body) as Map<String, dynamic>;
+    expect(patch['expectedUpdatedAt'], '2026-11-01T12:00:00.000Z');
   });
 
   testWidgets('staff assign a technician from the list', (tester) async {
@@ -181,7 +233,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Reassign technician'), findsOneWidget);
-    expect(jsonDecode(api.requests.where((r) => r.method == 'PATCH').single.body), {'assignedTo': techId});
+    expect(jsonDecode(api.requests.where((r) => r.method == 'PATCH').single.body), {
+      'assignedTo': techId,
+      'expectedUpdatedAt': '2026-11-01T12:00:00.000Z',
+    });
   });
 
   testWidgets('deleting asks for confirmation first and only deletes after "Yes"', (tester) async {
@@ -234,6 +289,50 @@ void main() {
       {'task': 'Check access point'},
     ]);
     expect(find.text('Work orders'), findsOneWidget); // back on the list
+  });
+
+  testWidgets('staff editing keeps the task ids and links a GitHub repo', (tester) async {
+    useTallScreen(tester);
+    final api = fakeServer(
+      role: 'dispatcher',
+      order: workOrderJson(
+        status: 'assigned',
+        assignedTo: {'_id': techId, 'firstName': 'Morgan', 'lastName': 'Johnson'},
+        checklist: [
+          {'task': 'Restart printer', 'done': true, 'taskId': 'OF-101'},
+          {'task': 'Print test page', 'done': false, 'taskId': 'OF-102'},
+        ],
+      ),
+    );
+    await signIn(tester, api);
+    await tester.tap(find.text('Printer offline'));
+    await tester.pumpAndSettle();
+
+    // The detail screen shows the ids people write in commit messages.
+    expect(find.text('OF-101  Restart printer'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Edit'));
+    await tester.pumpAndSettle();
+    await tester.enterText(field('GitHub repo (optional)'), 'not a repo');
+    await tester.tap(find.widgetWithText(FilledButton, 'Save changes'));
+    await tester.pump();
+    expect(find.text('Use owner/repo, for example MorganGravelat/mern-app'), findsOneWidget);
+
+    await tester.enterText(field('GitHub repo (optional)'), 'owner/repo');
+    await tester.tap(find.text('Add a task'));
+    await tester.pumpAndSettle();
+    await tester.enterText(field('Task 3'), 'Write it up');
+    await tester.tap(find.widgetWithText(FilledButton, 'Save changes'));
+    await tester.pumpAndSettle();
+
+    final body = jsonDecode(api.requests.singleWhere((r) => r.method == 'PATCH').body) as Map<String, dynamic>;
+    expect(body['githubRepo'], 'owner/repo');
+    expect(body['checklist'], [
+      {'task': 'Restart printer', 'done': true, 'taskId': 'OF-101'},
+      {'task': 'Print test page', 'done': false, 'taskId': 'OF-102'},
+      {'task': 'Write it up', 'done': false}, // new: the API gives it the next id
+    ]);
+    expect(find.text('GitHub repo'), findsOneWidget); // shown in the details after saving
   });
 
   testWidgets('the create form does not call the API without a title and due date', (tester) async {

@@ -39,6 +39,38 @@ void main() {
       expect(WorkOrder.fromJson(workOrderJson()).assignedTo, isNull);
     });
 
+    test('reads the GitHub fields and sends task ids back unchanged', () {
+      final order = WorkOrder.fromJson({
+        ...workOrderJson(
+          status: 'completed',
+          checklist: [
+            {'task': 'Fix login', 'done': true, 'taskId': 'OF-101'},
+            {'task': 'Old task', 'done': true, 'taskId': null},
+          ],
+        ),
+        'githubRepo': 'owner/repo',
+        'autoCompletedBy': {
+          'source': 'github-webhook',
+          'commitSha': '4315a16ec29227baa0ffe0400764482b4b98e300',
+          'commitAuthor': 'dev',
+          'commitMessage': 'Complete OF-101',
+          'repoFullName': 'owner/repo',
+          'at': '2026-11-28T19:46:30.618Z',
+        },
+      });
+
+      expect(order.githubRepo, 'owner/repo');
+      expect(order.autoCompletedBy?.shortSha, '4315a16');
+      expect(order.checklist.first.taskId, 'OF-101');
+      // Ticking keeps the id, and an item without one sends no taskId at all.
+      expect(order.checklist.first.copyWith(done: false).toJson(), {'task': 'Fix login', 'done': false, 'taskId': 'OF-101'});
+      expect(order.checklist.last.toJson(), {'task': 'Old task', 'done': true});
+      // Work orders from before the GitHub feature still read fine.
+      final old = WorkOrder.fromJson(workOrderJson());
+      expect(old.githubRepo, isNull);
+      expect(old.autoCompletedBy, isNull);
+    });
+
     test('an empty checklist counts as done, and completed or cancelled are final', () {
       expect(WorkOrder.fromJson(workOrderJson()).checklistDone, isTrue);
       expect(WorkOrder.fromJson(workOrderJson(status: 'completed')).isFinal, isTrue);

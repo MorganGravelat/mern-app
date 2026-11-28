@@ -48,18 +48,22 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
   }
 
   // Sends a PATCH and shows the updated work order the API sends back.
+  // The change says which copy is on screen: if someone (or a GitHub commit) saved since,
+  // the API refuses instead of undoing their change, and the screen reloads.
   Future<void> _update(Map<String, dynamic> changes) async {
+    final shown = _order;
     setState(() {
       _busy = true;
       _actionError = null;
     });
     try {
-      final order = await _service.update(widget.orderId, changes);
+      final order = await _service.update(widget.orderId, shown?.versioned(changes) ?? changes);
       if (!mounted) return;
       setState(() => _order = order);
     } catch (e) {
       if (!mounted) return;
       setState(() => _actionError = errorMessage(e));
+      if (e is ApiException && e.code == 'STALE_WORK_ORDER') await _load();
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -220,8 +224,15 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
                 for (var i = 0; i < order.checklist.length; i++)
                   CheckboxListTile(
                     value: order.checklist[i].done,
-                    title: Text(
-                      order.checklist[i].task,
+                    title: Text.rich(
+                      TextSpan(
+                        children: [
+                          // The id a commit message uses: "Complete OF-102".
+                          if (order.checklist[i].taskId != null)
+                            TextSpan(text: '${order.checklist[i].taskId}  ', style: monoStyle(size: 13)),
+                          TextSpan(text: order.checklist[i].task),
+                        ],
+                      ),
                       style: TextStyle(
                         decoration: order.checklist[i].done ? TextDecoration.lineThrough : null,
                         color: order.checklist[i].done ? mutedColor : null,
@@ -271,7 +282,10 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
                 _detail('Assigned to', order.assignedTo?.fullName ?? 'Unassigned'),
                 _detail('Due date', formatDate(order.dueDate)),
                 _detail('Created by', order.createdBy?.fullName ?? 'Unknown'),
+                if (order.githubRepo != null) _detail('GitHub repo', order.githubRepo!),
                 if (order.completedAt != null) _detail('Completed', order.completedAt!.toString().split('.').first),
+                if (order.autoCompletedBy != null)
+                  _detail('Completed by', _commitText(order.autoCompletedBy!)),
               ],
             ),
           ),
@@ -279,6 +293,12 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
         if (isStaff) ..._staffActions(order),
       ],
     );
+  }
+
+  // "GitHub commit 4315a16 by test-dev"
+  String _commitText(AutoCompletedBy commit) {
+    final author = commit.commitAuthor.isEmpty ? '' : ' by ${commit.commitAuthor}';
+    return 'GitHub commit ${commit.shortSha}$author';
   }
 
   Widget _detail(String label, String value) {

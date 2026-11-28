@@ -42,20 +42,49 @@ class PersonName {
 }
 
 class ChecklistItem {
-  const ChecklistItem({required this.task, required this.done});
+  const ChecklistItem({required this.task, required this.done, this.taskId});
 
   factory ChecklistItem.fromJson(Map<String, dynamic> json) {
-    return ChecklistItem(task: json['task'] as String, done: json['done'] as bool);
+    return ChecklistItem(
+      task: json['task'] as String,
+      done: json['done'] as bool,
+      taskId: json['taskId'] as String?,
+    );
   }
 
   final String task;
   final bool done;
+  // "OF-102": the label a commit message uses ("Complete OF-102") to tick this task.
+  // Null for tasks created before task ids existed.
+  final String? taskId;
 
   ChecklistItem copyWith({String? task, bool? done}) {
-    return ChecklistItem(task: task ?? this.task, done: done ?? this.done);
+    return ChecklistItem(task: task ?? this.task, done: done ?? this.done, taskId: taskId);
   }
 
-  Map<String, dynamic> toJson() => {'task': task, 'done': done};
+  // The id is sent back so the API keeps it. Without it, an edit by staff would give
+  // every task a new id and commits naming the old one would stop working.
+  Map<String, dynamic> toJson() => {'task': task, 'done': done, if (taskId != null) 'taskId': taskId};
+}
+
+// Set when a GitHub commit completed the work order (see backend/src/routes/github.js).
+class AutoCompletedBy {
+  const AutoCompletedBy({required this.commitSha, required this.commitAuthor, required this.repoFullName});
+
+  factory AutoCompletedBy.fromJson(Map<String, dynamic> json) {
+    return AutoCompletedBy(
+      commitSha: json['commitSha'] as String,
+      commitAuthor: (json['commitAuthor'] as String?) ?? '',
+      repoFullName: json['repoFullName'] as String,
+    );
+  }
+
+  final String commitSha;
+  final String commitAuthor;
+  final String repoFullName;
+
+  // GitHub shows commits by their first 7 characters.
+  String get shortSha => commitSha.length > 7 ? commitSha.substring(0, 7) : commitSha;
 }
 
 class WorkOrder {
@@ -74,12 +103,16 @@ class WorkOrder {
     required this.assignedTo,
     required this.dueDate,
     required this.completedAt,
+    this.githubRepo,
+    this.autoCompletedBy,
+    this.updatedAt,
   });
 
   factory WorkOrder.fromJson(Map<String, dynamic> json) {
     final createdBy = json['createdBy'];
     final assignedTo = json['assignedTo'];
     final completedAt = json['completedAt'];
+    final autoCompletedBy = json['autoCompletedBy'];
     return WorkOrder(
       id: json['_id'] as String,
       orderNumber: json['orderNumber'] as String,
@@ -98,6 +131,9 @@ class WorkOrder {
       assignedTo: assignedTo is Map<String, dynamic> ? PersonName.fromJson(assignedTo) : null,
       dueDate: DateTime.parse(json['dueDate'] as String).toUtc(),
       completedAt: completedAt is String ? DateTime.parse(completedAt).toLocal() : null,
+      githubRepo: json['githubRepo'] as String?,
+      autoCompletedBy: autoCompletedBy is Map<String, dynamic> ? AutoCompletedBy.fromJson(autoCompletedBy) : null,
+      updatedAt: json['updatedAt'] as String?,
     );
   }
 
@@ -115,6 +151,16 @@ class WorkOrder {
   final PersonName? assignedTo;
   final DateTime dueDate; // stored at midnight UTC
   final DateTime? completedAt;
+  final String? githubRepo; // "owner/repo", or null when not linked to GitHub
+  final AutoCompletedBy? autoCompletedBy; // null unless a GitHub commit completed it
+  // When this copy was last saved, exactly as the API sent it. Sent back with a change as
+  // "expectedUpdatedAt" so the API can refuse to overwrite a newer save (see versioned()).
+  final String? updatedAt;
+
+  // Adds "this is the copy I'm looking at" to a change before sending it.
+  Map<String, dynamic> versioned(Map<String, dynamic> changes) {
+    return {...changes, if (updatedAt != null) 'expectedUpdatedAt': updatedAt};
+  }
 
   bool get isFinal => isFinalStatus(status);
   bool get checklistDone => checklist.every((item) => item.done); // an empty checklist counts as done
