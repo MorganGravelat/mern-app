@@ -8,6 +8,7 @@ const { createWorkOrder } = require('../utils/orderNumber');
 const rules = require('../utils/workOrderRules');
 const { assignMissingTaskIds } = require('../utils/taskId');
 const { saveUnlessChanged } = require('../utils/saveUnlessChanged');
+const { handleWorkOrderStatusTransition } = require('../utils/teamsNotify');
 
 const router = express.Router();
 router.use(requireAuth); // every work order route needs a logged-in user
@@ -232,6 +233,7 @@ router.post('/', requireRole('admin', 'dispatcher'), async (req, res) => {
 router.patch('/:id', async (req, res) => {
   const { id } = parse(idParams, req.params);
   const order = await findVisibleOrder(id, req.user);
+  const previousStatus = order.status;
 
   // expectedUpdatedAt (optional, anyone): the updatedAt of the copy the app is showing.
   // It is not a field to change, so it is taken out before the checks below.
@@ -263,6 +265,7 @@ router.patch('/:id', async (req, res) => {
 
   // Also refuses if a save landed between loading the order above and now.
   if (!(await saveUnlessChanged(order))) throw staleError();
+  await handleWorkOrderStatusTransition(previousStatus, order);
   res.json({ workOrder: await order.populate(PEOPLE) });
 });
 

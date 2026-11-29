@@ -35,5 +35,19 @@ module.exports = {
   emailFrom: process.env.EMAIL_FROM || 'Work Orders <onboarding@resend.dev>',
 
   // Shared secret with the GitHub webhook. Empty means webhook is disabled.
-  githubWebhookSecret: process.env.GITHUB_WEBHOOK_SECRET || ''
+  githubWebhookSecret: process.env.GITHUB_WEBHOOK_SECRET || '',
+
+  // Microsoft Entra ID / Teams channel integration (currently not connected)
+  teams: {
+    clientId: process.env.MS_CLIENT_ID || '',
+    clientSecret: process.env.MS_CLIENT_SECRET || '',
+    tenantId: process.env.MS_TENANT_ID || 'common',
+    redirectUri:
+      process.env.MS_REDIRECT_URI || 'http://localhost:5000/api/integrations/teams/callback',
+    tokenEncryptionKey: process.env.TOKEN_ENCRYPTION_KEY || '',
+    connectRoles: (process.env.TEAMS_CONNECT_ROLES || 'admin')
+      .split(',')
+      .map((r) => r.trim().toLowerCase())
+      .filter(Boolean),
+  },
 };

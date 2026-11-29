@@ -1,5 +1,6 @@
 const { WorkOrder } = require('../../models');
 const { ApiError } = require('../middleware/errors');
+const { notifyCriticalWorkOrderCreated } = require('./teamsNotify');
 
 const FIRST_ORDER_NUMBER = 1001;
 const MAX_ATTEMPTS = 10;
@@ -24,7 +25,11 @@ async function createWorkOrder(fields) {
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     const next = Math.max(await highestOrderNumber() + 1, FIRST_ORDER_NUMBER);
     try {
-      return await WorkOrder.create({ ...fields, orderNumber: `WO-${next}` });
+      let workOrder =  await WorkOrder.create({ ...fields, orderNumber: `WO-${next}` });
+      if (String(workOrder.priority || '').trim().toLowerCase() === 'critical') {
+        await notifyCriticalWorkOrderCreated(workOrder);
+      }
+      return workOrder
     } catch (err) {
       if (!isDuplicateOrderNumber(err)) throw err;
     }

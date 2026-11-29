@@ -107,15 +107,26 @@ async function processCommit(commit, repoFullName) {
     //    rule people follow; a pending or assigned job waits for a technician to start it).
     //    Whichever commit finds the checklist finished first completes it, exactly once.
     if (ticked.modifiedCount > 0) {
-      await WorkOrder.updateMany(
-        {
-          githubRepo: repoFullName,
-          status: { $in: COMPLETABLE_STATUSES },
-          'checklist.taskId': taskId,
-          checklist: { $not: { $elemMatch: { done: false } } }
-        },
-        { $set: { status: 'completed', completedAt: new Date(), autoCompletedBy: autoInfo } }
-      );
+      const completionFilter = {
+        githubRepo: repoFullName,
+        status: { $in: COMPLETABLE_STATES },
+        'checklist.taskId': taskId,
+        checklist: { $not: { $elemMatch: { done: false } } },
+      };
+      const candidates = await WorkOrder.find(completionFilter);
+
+      await WorkOrder.updateMany(completionFilter, {
+        $set: { status: 'completed', completedAt: new Date(), autoCompletedBy: autoInfo },
+      });
+
+      for (const order of candidates) {
+        const previousStatus = order.status;
+        const completedOrder = {
+          ...(typeof order.toObject === 'function' ? order.toObject() : order),
+          status: 'completed',
+        };
+        await handleWorkOrderStatusTransition(previousStatus, completedOrder);
+      }
     }
   }
   return marked;
