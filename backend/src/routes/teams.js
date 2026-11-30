@@ -123,7 +123,7 @@ router.get('/callback', async (req, res, next) => {
 
         const webBase = (config.appUrl || '').replace(/\/+$/, '');
         if (webBase) {
-            return res.redirect(`${webBase}/settings?teams=connected`);
+            return res.redirect(`${webBase}/users?teams=connected`);
         }
         return res.json({ connected: true });
     } catch (err) {

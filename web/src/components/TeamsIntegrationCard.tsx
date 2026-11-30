@@ -7,6 +7,7 @@ export interface TeamsChannelOption {
     channelId?: string;
     teamId?: string;
     name?: string;
+    channelName?: string;
     teamName?: string;
     displayLabel?: string;
 }
@@ -197,9 +198,12 @@ export function TeamsIntegrationCard({ currentUser, apiFetch }: TeamsIntegration
                                 <option value="">Select a channel...</option>
                                 {channels.map((ch) => {
                                     const id = ch.channelId || ch.id || '';
+                                    const channelName = ch.channelName || ch.name;
                                     const label =
                                         ch.displayLabel ||
-                                        (ch.teamName && ch.name ? `${ch.teamName} / ${ch.name}` : ch.name || id);
+                                        (ch.teamName && channelName
+                                            ? `${ch.teamName} / ${channelName}`
+                                            : channelName || id);
                                     return (
                                         <option key={id} value={id}>
                                             {label}

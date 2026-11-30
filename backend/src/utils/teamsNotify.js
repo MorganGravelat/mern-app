@@ -51,7 +51,7 @@ function getWorkOrderUrl(workOrder) {
     const baseUrl = (config.appUrl || "").replace(/\/+$/, "");
     const id = workOrder._id || workOrder.id;
     if (!baseUrl || !id) return "";
-    return `${baseUrl}/work-orders/${id}`;
+    return `${baseUrl}/workorders/${id}`;
 }
 
 function buildAdaptiveCardMessage(adaptiveCard) {
