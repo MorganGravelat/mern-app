@@ -3,6 +3,7 @@ import { errorText, type Role } from '../api'
 import { useAuth } from '../auth/useAuth'
 import { useApiData } from '../hooks/useApiData'
 import { personName } from '../workOrders/types'
+import { TeamsIntegrationCard } from '../components/TeamsIntegrationCard'
 
 interface UserSummary {
   _id: string
@@ -145,6 +146,8 @@ export function UsersPage() {
           </table>
         </>
       )}
+
+      <TeamsIntegrationCard currentUser={me} apiFetch={authedRequest} />
     </>
   )
 }

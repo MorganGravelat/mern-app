@@ -4,6 +4,7 @@ const { WorkOrder } = require('../../models');
 const { ApiError } = require('../middleware/errors');
 const rules = require('../utils/workOrderRules');
 const config = require('../config');
+const { handleWorkOrderStatusTransition } = require ('../utils/teamsNotify');
 
 const router = express.Router();
 
@@ -107,15 +108,30 @@ async function processCommit(commit, repoFullName) {
     //    rule people follow; a pending or assigned job waits for a technician to start it).
     //    Whichever commit finds the checklist finished first completes it, exactly once.
     if (ticked.modifiedCount > 0) {
-      await WorkOrder.updateMany(
-        {
-          githubRepo: repoFullName,
-          status: { $in: COMPLETABLE_STATUSES },
-          'checklist.taskId': taskId,
-          checklist: { $not: { $elemMatch: { done: false } } }
-        },
-        { $set: { status: 'completed', completedAt: new Date(), autoCompletedBy: autoInfo } }
-      );
+      const completionFilter = {
+        githubRepo: repoFullName,
+        status: { $in: COMPLETABLE_STATUSES },
+        'checklist.taskId': taskId,
+        checklist: { $not: { $elemMatch: { done: false } } },
+      };
+      const candidates = await WorkOrder.find(completionFilter);
+
+      await WorkOrder.updateMany(completionFilter, {
+        $set: { status: 'completed', completedAt: new Date(), autoCompletedBy: autoInfo },
+      });
+
+      for (const order of candidates) {
+        const previousStatus = order.status;
+        const completedOrder = {
+          ...(typeof order.toObject === 'function' ? order.toObject() : order),
+          status: 'completed',
+        };
+        try {
+          await handleWorkOrderStatusTransition(previousStatus, completedOrder);
+        } catch (err) {
+          console.error('Failed to handle work order status transition:', err);
+        }
+      }
     }
   }
   return marked;
@@ -166,6 +182,7 @@ router.post('/webhook', webhookJson, async (req, res, next) => {
 
     res.json({ ok: true, repo: repoFullName, commits: commits.length, tasksMarked: totalMarked });
   } catch (err) {
+    console.error('Webhook 500 error:', err);
     next(err);
   }
 });

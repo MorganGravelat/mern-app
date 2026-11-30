@@ -11,6 +11,7 @@ const authRoutes = require('./routes/auth');
 const userRoutes = require('./routes/users');
 const workOrderRoutes = require('./routes/workorders');
 const githubRoutes = require('./routes/github');
+const teamsRoutes = require('./routes/teams');
 const { notFound, errorHandler } = require('./middleware/errors');
 
 const openapi = YAML.parse(fs.readFileSync(path.join(__dirname, '..', 'openapi.yaml'), 'utf8'));
@@ -31,6 +32,8 @@ app.use(cors({ origin: config.corsOrigins.length ? config.corsOrigins : false })
 app.use('/api/github', githubRoutes);
 
 app.use(express.json({ limit: '100kb' }));
+
+app.use('/api/integrations/teams', teamsRoutes);
 
 app.get('/api/health', (req, res) => {
   const db = mongoose.connection.readyState === 1 ? 'up' : 'down';
