@@ -4,6 +4,7 @@ const { WorkOrder } = require('../../models');
 const { ApiError } = require('../middleware/errors');
 const rules = require('../utils/workOrderRules');
 const config = require('../config');
+const { handleWorkOrderStatusTransition } = require ('../utils/teamsNotify');
 
 const router = express.Router();
 
@@ -109,7 +110,7 @@ async function processCommit(commit, repoFullName) {
     if (ticked.modifiedCount > 0) {
       const completionFilter = {
         githubRepo: repoFullName,
-        status: { $in: COMPLETABLE_STATES },
+        status: { $in: COMPLETABLE_STATUSES },
         'checklist.taskId': taskId,
         checklist: { $not: { $elemMatch: { done: false } } },
       };
@@ -125,7 +126,11 @@ async function processCommit(commit, repoFullName) {
           ...(typeof order.toObject === 'function' ? order.toObject() : order),
           status: 'completed',
         };
-        await handleWorkOrderStatusTransition(previousStatus, completedOrder);
+        try {
+          await handleWorkOrderStatusTransition(previousStatus, completedOrder);
+        } catch (err) {
+          console.error('Failed to handle work order status transition:', err);
+        }
       }
     }
   }
@@ -177,6 +182,7 @@ router.post('/webhook', webhookJson, async (req, res, next) => {
 
     res.json({ ok: true, repo: repoFullName, commits: commits.length, tasksMarked: totalMarked });
   } catch (err) {
+    console.error('Webhook 500 error:', err);
     next(err);
   }
 });
