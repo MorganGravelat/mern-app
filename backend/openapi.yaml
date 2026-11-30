@@ -6,6 +6,10 @@ info:
     REST API for the IT work order app. Log in with `POST /auth/login`, then click
     **Authorize** and paste the `accessToken` to call protected endpoints.
 servers:
+  # Listed first so "Try it out" on SwaggerHub calls the live API. The live server's
+  # CORS_ORIGINS must include https://app.swaggerhub.com for the browser to allow it.
+  - url: https://opsflow.morgangproject.xyz/api
+    description: Live server
   - url: /api
     description: This server
   - url: http://localhost:5000/api
