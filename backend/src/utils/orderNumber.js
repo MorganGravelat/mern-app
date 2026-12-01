@@ -9,9 +9,10 @@ const MAX_ATTEMPTS = 10;
 async function highestOrderNumber() {
   const [result] = await WorkOrder.aggregate([
     { $project: { n: { $toInt: { $substrCP: ['$orderNumber', 3, 20] } } } },
+    { $match: { n: { $type: 'number' } } },
     { $group: { _id: null, max: { $max: '$n' } } }
   ]);
-  return result ? result.max : 0;
+  return typeof result?.max === 'number' && !Number.isNaN(result.max) ? result.max : 0;
 }
 
 function isDuplicateOrderNumber(err) {
@@ -27,7 +28,11 @@ async function createWorkOrder(fields) {
     try {
       let workOrder =  await WorkOrder.create({ ...fields, orderNumber: `WO-${next}` });
       if (String(workOrder.priority || '').trim().toLowerCase() === 'critical') {
-        await notifyCriticalWorkOrderCreated(workOrder);
+        try {
+          await notifyCriticalWorkOrderCreated(workOrder);
+        } catch (notifyErr) {
+          console.error('Failed to send critical work order notification:', notifyErr);
+        }
       }
       return workOrder
     } catch (err) {

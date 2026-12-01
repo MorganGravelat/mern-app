@@ -4,7 +4,8 @@ const { WorkOrder } = require('../../models');
 const { ApiError } = require('../middleware/errors');
 const rules = require('../utils/workOrderRules');
 const config = require('../config');
-const { handleWorkOrderStatusTransition } = require ('../utils/teamsNotify');
+const { handleWorkOrderStatusTransition } = require('../utils/teamsNotify');
+const { handleDiscordWorkOrderStatusTransition } = require('../utils/discordNotify');
 
 const router = express.Router();
 
@@ -114,7 +115,7 @@ async function processCommit(commit, repoFullName) {
         'checklist.taskId': taskId,
         checklist: { $not: { $elemMatch: { done: false } } },
       };
-      const candidates = await WorkOrder.find(completionFilter);
+      const candidates = await WorkOrder.find(completionFilter).populate('assignedTo', 'firstName lastName');
 
       await WorkOrder.updateMany(completionFilter, {
         $set: { status: 'completed', completedAt: new Date(), autoCompletedBy: autoInfo },
@@ -129,8 +130,14 @@ async function processCommit(commit, repoFullName) {
         try {
           await handleWorkOrderStatusTransition(previousStatus, completedOrder);
         } catch (err) {
-          console.error('Failed to handle work order status transition:', err);
+          console.error('Failed to handle Teams work order status transition:', err);
         }
+        try {
+          await handleDiscordWorkOrderStatusTransition(previousStatus, completedOrder);
+        } catch (err) {
+          console.error('Failed to handle Discord work order status transition:', err);
+        }
+
       }
     }
   }

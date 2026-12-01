@@ -9,6 +9,7 @@ const rules = require('../utils/workOrderRules');
 const { assignMissingTaskIds } = require('../utils/taskId');
 const { saveUnlessChanged } = require('../utils/saveUnlessChanged');
 const { handleWorkOrderStatusTransition } = require('../utils/teamsNotify');
+const { handleDiscordWorkOrderStatusTransition } = require('../utils/discordNotify');
 
 const router = express.Router();
 router.use(requireAuth); // every work order route needs a logged-in user
@@ -265,7 +266,14 @@ router.patch('/:id', async (req, res) => {
 
   // Also refuses if a save landed between loading the order above and now.
   if (!(await saveUnlessChanged(order))) throw staleError();
+  await order.populate('assignedTo', 'firstName lastName');
   await handleWorkOrderStatusTransition(previousStatus, order);
+
+  try {
+    await handleDiscordWorkOrderStatusTransition(previousStatus, order);
+  } catch (err) {
+    console.error('Failed to handle Discord work order status transition:', err);
+  }
   res.json({ workOrder: await order.populate(PEOPLE) });
 });
 
