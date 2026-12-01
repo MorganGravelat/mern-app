@@ -63,7 +63,7 @@ npm install
 npm run dev                   # http://localhost:5173
 ```
 
-The API address defaults to `http://localhost:5000`; copy `web/.env.example` to `web/.env` to change it. Login tokens are kept in `sessionStorage`, so reloading the page keeps you logged in; closing the tab signs you out. The email verification link opens the API and shows a short JSON message; return to the web login page afterwards.
+The API address defaults to `http://localhost:5000`; copy `web/.env.example` to `web/.env` to change it. Login tokens are kept in `localStorage`, so every tab shares one login: reloading, opening a new tab or following a link (from Teams or an email) keeps you logged in, and logging out in one tab logs out the others. The email verification link opens the API and shows a short JSON message; return to the web login page afterwards.
 
 > The users collection gained new fields (for email verification and password reset), so an existing local database **must be reset** with `npm run db:reset`. Otherwise MongoDB's validator rejects new sign-ups.
 

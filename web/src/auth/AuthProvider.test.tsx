@@ -33,7 +33,7 @@ describe('AuthProvider', () => {
     mockFetch(() => jsonResponse(200, fakeSession()))
     await loggedInHook()
 
-    // A fresh provider instance reading the same sessionStorage simulates a reload.
+    // A fresh provider instance reading the same localStorage simulates a reload or a new tab.
     const reloaded = renderHook(() => useAuth(), { wrapper })
 
     expect(reloaded.result.current.user?.login).toBe('jrivera')
@@ -49,10 +49,49 @@ describe('AuthProvider', () => {
     expect(reloaded.result.current.user).toBeNull()
   })
 
-  it('starts logged out when sessionStorage holds something that is not a real session', () => {
-    sessionStorage.setItem('opsflow.session', JSON.stringify({ accessToken: 'only-this' }))
+  it('starts logged out when localStorage holds something that is not a real session', () => {
+    localStorage.setItem('opsflow.session', JSON.stringify({ accessToken: 'only-this' }))
     const { result } = renderHook(() => useAuth(), { wrapper })
     expect(result.current.user).toBeNull()
+  })
+
+  // The browser fires a 'storage' event in the *other* tabs when one tab changes localStorage.
+  // Dispatching it by hand stands in for "another tab did something".
+  function otherTabChangedSession(newValue: string | null) {
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'opsflow.session', newValue }))
+    })
+  }
+
+  it('logs this tab in when another tab logs in', () => {
+    const { result } = renderHook(() => useAuth(), { wrapper })
+    expect(result.current.user).toBeNull()
+
+    otherTabChangedSession(JSON.stringify(fakeSession()))
+
+    expect(result.current.user?.login).toBe('jrivera')
+  })
+
+  it('logs this tab out when another tab logs out', async () => {
+    mockFetch(() => jsonResponse(200, fakeSession()))
+    const { result } = await loggedInHook()
+
+    otherTabChangedSession(null)
+
+    expect(result.current.user).toBeNull()
+  })
+
+  it('uses the tokens another tab refreshed for its next request', async () => {
+    const fetchMock = mockFetch((path) =>
+      path === '/api/auth/login' ? jsonResponse(200, fakeSession('old')) : jsonResponse(200, { user: fakeUser }),
+    )
+    const { result } = await loggedInHook()
+
+    otherTabChangedSession(JSON.stringify(fakeSession('new')))
+    await act(() => result.current.authedRequest('/api/auth/me'))
+
+    const [, init] = fetchMock.mock.calls[1]
+    expect(authHeader(init as RequestInit)).toBe('Bearer new')
   })
 
   it('does not log in when the API says the email is not verified', async () => {

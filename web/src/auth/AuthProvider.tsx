@@ -1,15 +1,14 @@
-import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ApiError, apiRequest, type Session, type User } from '../api'
 import { AuthContext, type AuthContextValue, type RequestOptions } from './useAuth'
 
 const STORAGE_KEY = 'opsflow.session'
 
-// Reads back whatever this tab saved earlier, so a page reload doesn't sign the user out.
-// Anything that doesn't look like a real session (missing, corrupted, or from an old
-// version) is treated as "logged out" rather than risking a crash.
-function loadStoredSession(): Session | null {
+// Turns the stored text back into a session. Anything that doesn't look like a real
+// session (missing, corrupted, or from an old version) is treated as "logged out"
+// rather than risking a crash.
+function parseSession(raw: string | null): Session | null {
   try {
-    const raw = sessionStorage.getItem(STORAGE_KEY)
     if (!raw) return null
     const parsed: unknown = JSON.parse(raw)
     const session = parsed as Partial<Session> | null
@@ -20,20 +19,30 @@ function loadStoredSession(): Session | null {
   }
 }
 
+// Reads back whatever was saved earlier, so a reload or a new tab doesn't sign the user out.
+function loadStoredSession(): Session | null {
+  try {
+    return parseSession(localStorage.getItem(STORAGE_KEY))
+  } catch {
+    return null
+  }
+}
+
 function persistSession(session: Session | null) {
   try {
-    if (session) sessionStorage.setItem(STORAGE_KEY, JSON.stringify(session))
-    else sessionStorage.removeItem(STORAGE_KEY)
+    if (session) localStorage.setItem(STORAGE_KEY, JSON.stringify(session))
+    else localStorage.removeItem(STORAGE_KEY)
   } catch {
     // Storage can be unavailable (private browsing, quota, etc.); the session still
     // works for the rest of this visit, it just won't survive a reload.
   }
 }
 
-// Tokens are kept in sessionStorage, so reloading the page keeps you logged in, but
-// closing the tab (or browser) ends the session like logging out would. The server
-// still checks every token on every request, so a stale or tampered value here is
-// rejected there, not trusted blindly.
+// Tokens are kept in localStorage, so every tab of the site shares one login: a reload,
+// a new tab or a link from Teams or an email opens already logged in. Logging in or out
+// in one tab updates the others (see the storage listener below). The server still
+// checks every token on every request, so a stale or tampered value here is rejected
+// there, not trusted blindly.
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [initialSession] = useState(loadStoredSession)
   const sessionRef = useRef<Session | null>(initialSession)
@@ -46,6 +55,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(session ? session.user : null)
     if (session) setSignedOutOnPurpose(false)
     persistSession(session)
+  }, [])
+
+  // Another tab logged in, refreshed its tokens or logged out: follow it, so every tab
+  // shows the same account. (The browser only sends this event to the *other* tabs.)
+  useEffect(() => {
+    function onStorage(event: StorageEvent) {
+      if (event.key !== STORAGE_KEY && event.key !== null) return
+      const session = parseSession(event.newValue)
+      sessionRef.current = session
+      setUser(session ? session.user : null)
+      if (session) setSignedOutOnPurpose(false)
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
   }, [])
 
   const login = useCallback(

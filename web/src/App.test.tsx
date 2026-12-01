@@ -82,7 +82,7 @@ describe('web authentication screens', () => {
     await user.click(screen.getByRole('button', { name: 'Log in' }))
     expect(await screen.findByRole('heading', { name: 'Work orders' })).toBeInTheDocument()
 
-    // Unmounting and rendering a new App tree (sessionStorage survives this, unlike component state)
+    // Unmounting and rendering a new App tree (localStorage survives this, unlike component state)
     // stands in for the browser reloading the page.
     first.unmount()
     renderApp('/')
