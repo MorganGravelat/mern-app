@@ -64,7 +64,8 @@ function buildAdaptiveCardMessage(adaptiveCard) {
             {
                 id: "teams-card",
                 contentType: "application/vnd.microsoft.card.adaptive",
-                content: adaptiveCard,
+                // Graph wants the card as a JSON string here, not an object (400 BadRequest otherwise).
+                content: JSON.stringify(adaptiveCard),
             },
         ],
     };
