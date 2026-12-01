@@ -96,6 +96,10 @@ db.createCollection('workorders', {
           pattern: '^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$',
           description: 'GitHub repo in owner/repo form; null until linked'
         },
+        discordThreadId: {
+          bsonType: ['string', 'null'],
+          description: 'Discord forum thread ID associated with this work order',
+        },
         autoCompletedBy: {
           bsonType: ['object', 'null'],
           description: 'Set when the GitHub webhook auto-closed this WO; null otherwise',

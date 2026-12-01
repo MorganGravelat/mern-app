@@ -50,4 +50,19 @@ module.exports = {
       .map((r) => r.trim().toLowerCase())
       .filter(Boolean),
   },
+  // Discord Webhook
+  discord: {
+    webhookUrl: process.env.DISCORD_WEBHOOK_URL || '',
+    connectRoles: (process.env.DISCORD_CONNECT_ROLES || 'admin')
+      .split(',')
+      .map((r) => r.trim().toLowerCase())
+      .filter(Boolean),
+    tags: {
+      low: (process.env.DISCORD_TAG_LOW || '').trim(),
+      medium: (process.env.DISCORD_TAG_MEDIUM || '').trim(),
+      high: (process.env.DISCORD_TAG_HIGH || '').trim(),
+      critical: (process.env.DISCORD_TAG_CRITICAL || '').trim(),
+    },
+  },
 };
+

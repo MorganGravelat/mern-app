@@ -71,6 +71,9 @@ const workOrderSchema = new mongoose.Schema(
       match: /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/
     },
 
+    // Discord Integration
+    discordThreadId: { type: String, default: null },
+
     // Set when the webhook auto-completes this WO. Null if a human completed it.
     autoCompletedBy: { type: autoCompletedBySchema, default: null }
   },
