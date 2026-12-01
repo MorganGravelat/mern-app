@@ -82,6 +82,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [saveSession],
   )
 
+  // Verifying an email hands back a session too, so the new user is logged in straight away.
+  const startSession = useCallback((session: Session) => saveSession(session), [saveSession])
+
   // Trades the refresh token for a new pair. On any failure the session is cleared,
   // so the user lands on the login page instead of looping.
   const refreshSession = useCallback((): Promise<string> => {
@@ -139,8 +142,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [authedRequest, saveSession])
 
   const value = useMemo<AuthContextValue>(
-    () => ({ user, signedOutOnPurpose, login, logout, authedRequest }),
-    [user, signedOutOnPurpose, login, logout, authedRequest],
+    () => ({ user, signedOutOnPurpose, login, startSession, logout, authedRequest }),
+    [user, signedOutOnPurpose, login, startSession, logout, authedRequest],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

@@ -56,22 +56,30 @@ paths:
   /auth/verify-email:
     get:
       tags: [Auth]
-      summary: Verify email (the link in the email)
+      summary: Forward an older email link to the website's verify page
+      description: >-
+        Emails now link straight to the website's /verify-email page. This keeps links in older
+        emails working: it redirects there without using up the token, and the page then calls
+        POST /auth/verify-email.
       parameters:
         - { name: token, in: query, required: true, schema: { type: string } }
       responses:
-        '200': { $ref: '#/components/responses/Message' }
-        '400': { $ref: '#/components/responses/InvalidToken' }
+        '302': { description: 'Redirect to {APP_URL}/verify-email?token=...' }
+        '400': { $ref: '#/components/responses/ValidationError' }
     post:
       tags: [Auth]
-      summary: Verify email (used by the web and mobile apps)
+      summary: Verify email and log in
+      description: >-
+        Used by the website's /verify-email page (the link in the email). Marks the email verified
+        and returns a session like /auth/login, so the new user is logged in straight away.
+        The token works once and expires after 24 hours.
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/TokenRequest' }
       responses:
-        '200': { $ref: '#/components/responses/Message' }
+        '200': { $ref: '#/components/responses/Session' }
         '400': { $ref: '#/components/responses/InvalidToken' }
   /auth/resend-verification:
     post:

@@ -8,6 +8,7 @@ import { LoginPage } from './pages/LoginPage'
 import { RegisterPage } from './pages/RegisterPage'
 import { ResetPasswordPage } from './pages/ResetPasswordPage'
 import { UsersPage } from './pages/UsersPage'
+import { VerifyEmailPage } from './pages/VerifyEmailPage'
 import { WelcomePage } from './pages/WelcomePage'
 import { WorkOrderDetailPage } from './pages/WorkOrderDetailPage'
 import { WorkOrderFormPage } from './pages/WorkOrderFormPage'
@@ -23,6 +24,7 @@ export default function App() {
           <Route path="/register" element={<RegisterPage />} />
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />
           <Route path="/reset-password" element={<ResetPasswordPage />} />
+          <Route path="/verify-email" element={<VerifyEmailPage />} />
           <Route element={<ProtectedRoute />}>
             <Route path="/" element={<WorkOrderListPage />} />
             <Route path="/account" element={<WelcomePage />} />

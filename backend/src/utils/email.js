@@ -36,7 +36,8 @@ function sendVerificationEmail(user, token) {
     subject: 'Verify your email',
     intro: `Hi ${user.firstName}, confirm your email address to finish creating your account.`,
     buttonText: 'Verify email',
-    url: `${config.publicUrl}/api/auth/verify-email?token=${token}`,
+    // Opens the website, which verifies the email and logs the new user straight in.
+    url: `${config.appUrl}/verify-email?token=${token}`,
     footer: 'This link expires in 24 hours. If you did not sign up, you can ignore this email.'
   });
 }

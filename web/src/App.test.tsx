@@ -212,4 +212,34 @@ describe('web authentication screens', () => {
     renderApp('/reset-password')
     expect(screen.getByRole('alert')).toHaveTextContent('needs the link from the reset email')
   })
+
+  it('verifies the email from the link and logs the new user straight in', async () => {
+    const fetchMock = mockFetch((path) => {
+      if (path === '/api/auth/verify-email') return jsonResponse(200, { message: 'Email verified.', ...fakeSession() })
+      if (path.startsWith('/api/workorders')) return jsonResponse(200, { workOrders: [] })
+      return jsonResponse(200, { user: fakeUser })
+    })
+    renderApp('/verify-email?token=abc123')
+
+    expect(await screen.findByRole('heading', { name: 'Work orders' })).toBeInTheDocument()
+    const verifyCalls = fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/api/auth/verify-email'))
+    expect(verifyCalls).toHaveLength(1) // the token only works once, so it's sent once
+    expect(JSON.parse(String(verifyCalls[0][1]?.body))).toEqual({ token: 'abc123' })
+  })
+
+  it('shows the error and a resend form when the verification link is used up or expired', async () => {
+    mockFetch(() => apiError(400, 'INVALID_TOKEN', 'This verification link is invalid or has expired'))
+    renderApp('/verify-email?token=old')
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('invalid or has expired')
+    expect(screen.getByRole('button', { name: /resend|send/i })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Work orders' })).not.toBeInTheDocument()
+  })
+
+  it('explains that the verify page needs the emailed link when the token is missing', () => {
+    const fetchMock = mockFetch(() => jsonResponse(200, {}))
+    renderApp('/verify-email')
+    expect(screen.getByRole('alert')).toHaveTextContent('needs the link from the verification email')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
 })

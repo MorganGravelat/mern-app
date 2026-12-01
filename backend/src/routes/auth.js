@@ -83,18 +83,21 @@ async function verifyEmail(token) {
   return user;
 }
 
-// GET /api/auth/verify-email?token=... (this is the link in the email)
+// GET /api/auth/verify-email?token=... (the link in emails sent before the website page
+// existed). It doesn't use up the token: it forwards to the website's /verify-email page,
+// which verifies and logs the user in, so older emails get the same result as new ones.
 router.get('/verify-email', async (req, res) => {
   const result = schemas.token.safeParse({ token: req.query.token });
   if (!result.success) throw new ApiError(400, 'VALIDATION_ERROR', 'Token is required');
-  await verifyEmail(result.data.token);
-  res.json({ message: 'Email verified. You can now log in.' });
+  res.redirect(`${config.appUrl}/verify-email?token=${encodeURIComponent(result.data.token)}`);
 });
 
-// POST /api/auth/verify-email { token } (for the web and mobile apps)
+// POST /api/auth/verify-email { token } (the website's /verify-email page)
+// Verifies the email and logs the user straight in. The token works once, expires, and
+// only ever reached the account's own inbox, like a password reset link.
 router.post('/verify-email', validate(schemas.token), async (req, res) => {
-  await verifyEmail(req.body.token);
-  res.json({ message: 'Email verified. You can now log in.' });
+  const user = await verifyEmail(req.body.token);
+  res.json({ message: 'Email verified. You are now logged in.', ...sessionResponse(user) });
 });
 
 // POST /api/auth/resend-verification

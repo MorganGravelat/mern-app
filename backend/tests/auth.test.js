@@ -61,7 +61,7 @@ describe('POST /api/auth/register', () => {
     const saved = await User.findOne({ login: 'jrivera' }).select('+password');
     assert.notEqual(saved.password, PASSWORD); // stored as a bcrypt hash
     assert.equal(testOutbox.length, 1);
-    assert.match(testOutbox[0].text, /http:\/\/api\.test\/api\/auth\/verify-email\?token=/);
+    assert.match(testOutbox[0].text, /http:\/\/app\.test\/verify-email\?token=/); // the website's page
   });
 
   it('rejects missing fields and weak passwords', async () => {
@@ -80,18 +80,22 @@ describe('POST /api/auth/register', () => {
   });
 });
 
-describe('GET /api/auth/verify-email', () => {
-  it('verifies the account from the emailed link', async () => {
+describe('GET /api/auth/verify-email (links in older emails)', () => {
+  it('forwards to the website page without using up the token', async () => {
     await api.post('/api/auth/register').send(newUser());
-    const res = await api.get('/api/auth/verify-email').query({ token: tokenFromEmail('jamie@example.com') });
-    assert.equal(res.status, 200);
-    assert.equal((await User.findOne({ login: 'jrivera' })).emailVerified, true);
+    const token = tokenFromEmail('jamie@example.com');
+    const res = await api.get('/api/auth/verify-email').query({ token });
+    assert.equal(res.status, 302);
+    assert.equal(res.headers.location, `http://app.test/verify-email?token=${token}`);
+    // Not verified yet: the website page does that, so the token must still work there.
+    assert.equal((await User.findOne({ login: 'jrivera' })).emailVerified, false);
+    assert.equal((await api.post('/api/auth/verify-email').send({ token })).status, 200);
   });
 
-  it('rejects an unknown token', async () => {
-    const res = await api.get('/api/auth/verify-email').query({ token: 'nope' });
+  it('rejects a missing token', async () => {
+    const res = await api.get('/api/auth/verify-email');
     assert.equal(res.status, 400);
-    assert.equal(res.body.error.code, 'INVALID_TOKEN');
+    assert.equal(res.body.error.code, 'VALIDATION_ERROR');
   });
 });
 
@@ -101,6 +105,28 @@ describe('POST /api/auth/verify-email', () => {
     const token = tokenFromEmail('jamie@example.com');
     assert.equal((await api.post('/api/auth/verify-email').send({ token })).status, 200);
     assert.equal((await api.post('/api/auth/verify-email').send({ token })).status, 400);
+  });
+
+  it('logs the new user straight in', async () => {
+    await api.post('/api/auth/register').send(newUser());
+    const res = await api.post('/api/auth/verify-email').send({ token: tokenFromEmail('jamie@example.com') });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.user.login, 'jrivera');
+    assert.equal(res.body.user.emailVerified, true);
+    assert.equal(res.body.user.emailVerifyTokenHash, undefined);
+    assert.ok(res.body.refreshToken);
+
+    // The access token it hands back works like one from a normal login.
+    const me = await api.get('/api/auth/me').set(bearer(res.body.accessToken));
+    assert.equal(me.status, 200);
+    assert.equal(me.body.user.login, 'jrivera');
+  });
+
+  it('rejects an unknown token and logs nobody in', async () => {
+    const res = await api.post('/api/auth/verify-email').send({ token: 'nope' });
+    assert.equal(res.status, 400);
+    assert.equal(res.body.error.code, 'INVALID_TOKEN');
+    assert.equal(res.body.accessToken, undefined);
   });
 
   it('rejects an expired token', async () => {
